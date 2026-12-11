@@ -28,6 +28,7 @@ type Subscription struct {
 	UpdateIntervalNs          int64  `json:"update_interval_ns"`
 	Enabled                   bool   `json:"enabled"`
 	DefaultRoutingDisabled    bool   `json:"default_routing_disabled"`
+	ActiveProbeDisabled       bool   `json:"active_probe_disabled"`
 	Ephemeral                 bool   `json:"ephemeral"`
 	IncrementalAliveNodes     bool   `json:"incremental_alive_nodes"`
 	ChainProxy                bool   `json:"chain_proxy"`

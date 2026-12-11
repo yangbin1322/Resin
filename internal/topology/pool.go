@@ -411,6 +411,32 @@ func (p *GlobalNodePool) IsNodeDisabled(hash node.Hash) bool {
 	return entry.IsDisabledBySubscriptions(p.MakeSubLookup())
 }
 
+// IsActiveProbeSuppressed reports whether periodic active probes should be
+// suppressed for a node: it has at least one enabled holding subscription and
+// every enabled holding subscription has ActiveProbeDisabled set. A node shared
+// with any normal subscription keeps regular probing.
+func (p *GlobalNodePool) IsActiveProbeSuppressed(entry *node.NodeEntry) bool {
+	if entry == nil || p.subLookup == nil {
+		return false
+	}
+	found := false
+	for _, subID := range entry.SubscriptionIDs() {
+		sub := p.subLookup(subID)
+		if sub == nil || !sub.Enabled() {
+			continue
+		}
+		managed, ok := sub.ManagedNodes().LoadNode(entry.Hash)
+		if !ok || managed.Evicted {
+			continue
+		}
+		if !sub.ActiveProbeDisabled() {
+			return false
+		}
+		found = true
+	}
+	return found
+}
+
 // MakeHealthyAndEnabledEvaluator builds a predicate for pool-context health
 // aggregates: the node must not be disabled by subscription state and must
 // satisfy the entry-local health checks.

@@ -487,10 +487,20 @@ func (m *ProbeManager) scanEgress() {
 			return true // skip nil outbound
 		}
 
+		nodeInterval := interval
+		if m.pool.IsActiveProbeSuppressed(entry) {
+			// Metered nodes: only bootstrap (unknown egress) or circuit
+			// recovery probes, paced by the latency interval.
+			if !suppressedNodeNeedsEgressProbe(entry) {
+				return true
+			}
+			nodeInterval = m.suppressedRecoveryInterval()
+		}
+
 		// Check if due: lastAttempt + interval - lookahead <= now.
 		lastCheck := entry.LastEgressUpdateAttempt.Load()
 		if lastCheck > 0 {
-			nextDue := time.Unix(0, lastCheck).Add(interval).Add(-lookahead)
+			nextDue := time.Unix(0, lastCheck).Add(nodeInterval).Add(-lookahead)
 			if now.Before(nextDue) {
 				return true // not yet due
 			}
@@ -535,6 +545,10 @@ func (m *ProbeManager) scanLatency() {
 			return true // skip nil outbound
 		}
 
+		if m.pool.IsActiveProbeSuppressed(entry) {
+			return true // metered node -> no periodic latency probes
+		}
+
 		if !m.isLatencyProbeDue(entry, now, maxLatencyInterval, maxAuthorityInterval, authorities, lookahead) {
 			return true
 		}
@@ -543,6 +557,25 @@ func (m *ProbeManager) scanLatency() {
 
 		return true
 	})
+}
+
+// suppressedNodeNeedsEgressProbe reports whether a node whose active probes
+// are suppressed still needs a (single) egress probe: either it has never
+// learned its egress IP (required for routing), or its circuit is open and a
+// probe is the only way to recover it.
+func suppressedNodeNeedsEgressProbe(entry *node.NodeEntry) bool {
+	return !entry.GetEgressIP().IsValid() || !entry.HasLatency() || entry.IsCircuitOpen()
+}
+
+// suppressedRecoveryInterval paces bootstrap/recovery probes for suppressed
+// nodes. It reuses MaxLatencyTestInterval (default 1h).
+func (m *ProbeManager) suppressedRecoveryInterval() time.Duration {
+	if m.maxLatencyTestInterval != nil {
+		if d := m.maxLatencyTestInterval(); d > 0 {
+			return d
+		}
+	}
+	return time.Hour
 }
 
 func (m *ProbeManager) runProbeWorker() {
@@ -569,6 +602,14 @@ func (m *ProbeManager) executeTask(task probeTask) {
 	}
 	if entry.IsDisabledBySubscriptions(m.pool.MakeSubLookup()) {
 		return
+	}
+	// Event-triggered async probes (node re-enabled, mode change, relay
+	// recovery...) also honour suppression. Synchronous API probes do not go
+	// through here, so manual probes from the UI still work.
+	if m.pool.IsActiveProbeSuppressed(entry) {
+		if task.key.kind != probeTaskKindEgress || !suppressedNodeNeedsEgressProbe(entry) {
+			return
+		}
 	}
 	if m.ensureOutbound != nil {
 		m.ensureOutbound(task.key.hash)

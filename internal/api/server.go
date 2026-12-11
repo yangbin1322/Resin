@@ -64,6 +64,16 @@ func NewServerWithAddress(
 	// Public (no auth)
 	mux.Handle("GET /healthz", HandleHealthz())
 
+	// Share-link export: admin token or optional export-only token, accepted
+	// via Bearer header or ?token= so subscription clients can use it.
+	if cp != nil {
+		exportToken := ""
+		if envCfg != nil {
+			exportToken = envCfg.ExportToken
+		}
+		mux.Handle("GET /api/v1/nodes/export", ExportAuthMiddleware(adminToken, exportToken, HandleExportNodes(cp)))
+	}
+
 	// Authenticated routes
 	authed := http.NewServeMux()
 	authed.Handle("GET /api/v1/system/info", HandleSystemInfo(systemInfo))

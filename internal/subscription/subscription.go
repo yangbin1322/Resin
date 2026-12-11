@@ -125,6 +125,7 @@ type Subscription struct {
 	name                   string
 	enabled                bool
 	defaultRoutingDisabled bool
+	activeProbeDisabled    bool
 	ephemeral              bool
 	incrementalAliveNodes  bool
 	chainProxy             bool
@@ -318,6 +319,20 @@ func (s *Subscription) DefaultRoutingDisabled() bool {
 func (s *Subscription) SetDefaultRoutingDisabled(v bool) {
 	s.mu.Lock()
 	s.defaultRoutingDisabled = v
+	s.mu.Unlock()
+}
+
+// ActiveProbeDisabled reports whether periodic active probes are suppressed
+// for nodes held by this subscription (e.g. metered residential proxies).
+func (s *Subscription) ActiveProbeDisabled() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.activeProbeDisabled
+}
+
+func (s *Subscription) SetActiveProbeDisabled(v bool) {
+	s.mu.Lock()
+	s.activeProbeDisabled = v
 	s.mu.Unlock()
 }
 

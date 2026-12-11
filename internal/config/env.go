@@ -57,6 +57,9 @@ type EnvConfig struct {
 	AuthVersion AuthVersion
 	AdminToken  string
 	ProxyToken  string
+	// ExportToken optionally grants read-only access to the node share-link
+	// export endpoint (GET /api/v1/nodes/export), e.g. for v2rayN subscriptions.
+	ExportToken string
 
 	// Metrics
 	MetricThroughputIntervalSeconds   int
@@ -144,6 +147,7 @@ func LoadEnvConfig() (*EnvConfig, error) {
 	}
 	cfg.AdminToken = adminToken
 	cfg.ProxyToken = proxyToken
+	cfg.ExportToken = strings.TrimSpace(os.Getenv("RESIN_EXPORT_TOKEN"))
 
 	// --- Metrics ---
 	cfg.MetricThroughputIntervalSeconds = envInt("RESIN_METRIC_THROUGHPUT_INTERVAL_SECONDS", 2, &errs)

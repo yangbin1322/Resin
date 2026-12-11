@@ -13,12 +13,17 @@ func TestSubscriptionDefaultRoutingMigrationAndPersistence(t *testing.T) {
 	if err := repo.UpsertSubscription(sub); err != nil {
 		t.Fatal(err)
 	}
-	down, err := migrationsFS.ReadFile("migrations/state/000011_subscription_default_routing.down.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := repo.db.Exec(string(down)); err != nil {
-		t.Fatal(err)
+	for _, name := range []string{
+		"000012_subscription_active_probe_disabled.down.sql",
+		"000011_subscription_default_routing.down.sql",
+	} {
+		down, err := migrationsFS.ReadFile("migrations/state/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := repo.db.Exec(string(down)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if _, err := repo.db.Exec("UPDATE schema_migrations SET version = 10"); err != nil {
 		t.Fatal(err)
@@ -42,6 +47,10 @@ func TestSubscriptionDefaultRoutingMigrationAndPersistence(t *testing.T) {
 	}
 	if _, err := repo.db.Exec("UPDATE subscriptions SET default_routing_disabled = 2"); err == nil {
 		t.Fatal("database accepted a non-boolean routing policy")
+	}
+	down, err := migrationsFS.ReadFile("migrations/state/000011_subscription_default_routing.down.sql")
+	if err != nil {
+		t.Fatal(err)
 	}
 	if _, err := repo.db.Exec(string(down)); err != nil {
 		t.Fatal(err)

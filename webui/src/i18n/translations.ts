@@ -624,6 +624,9 @@ Note: Once enabled, requests without authentication information are rejected ins
   "临时订阅的非健康节点会在一段时间后被自动删除。订阅本身不会被删除。":
     "Unhealthy nodes in temporary subscriptions will be auto-removed after a delay. The subscription itself will not be deleted.",
   "默认不被平台路由": "Exclude from Platform Routing by Default",
+  "禁用主动探测": "Disable Active Probing",
+  "关闭周期性主动探测（延迟/出口），适合按流量计费的代理。节点仅在首次加入（获取出口 IP）和熔断恢复时探测一次。":
+    "Disable periodic active probes (latency/egress), for metered proxies. Nodes are probed only once when added (to learn the egress IP) and when recovering from circuit breaking.",
   "默认不被平台路由，只有平台明确在正则过滤规则匹配到此订阅的节点才接受路由。":
     "Excluded from platform routing by default. Nodes are eligible only when explicitly matched by the platform’s regex filter rules.",
   "存活节点增量模式": "Incremental Alive Nodes",

@@ -60,6 +60,7 @@ const subscriptionCreateSchema = z.object({
   ephemeral: z.boolean(),
   incremental_alive_nodes: z.boolean(),
   default_routing_disabled: z.boolean(),
+  active_probe_disabled: z.boolean(),
   chain_mode: z.enum(["off", "relay", "landing"]),
 }).superRefine((value, ctx) => {
   const url = value.url.trim();
@@ -89,6 +90,7 @@ const PAGE_SIZE_OPTIONS = [10, 20, 50, 100, 200, 500] as const;
 const LOCAL_SOURCE_UPDATE_INTERVAL = "12h";
 const SUBSCRIPTION_DISABLE_HINT = "禁用订阅后，相关节点不会参与平台路由、健康统计或自动探测。";
 const SUBSCRIPTION_DEFAULT_ROUTING_HINT = "默认不被平台路由，只有平台明确在正则过滤规则匹配到此订阅的节点才接受路由。";
+const SUBSCRIPTION_ACTIVE_PROBE_HINT = "关闭周期性主动探测（延迟/出口），适合按流量计费的代理。节点仅在首次加入（获取出口 IP）和熔断恢复时探测一次。";
 const SUBSCRIPTION_EPHEMERAL_HINT = "临时订阅的非健康节点会在一段时间后被自动删除。订阅本身不会被删除。";
 const SUBSCRIPTION_INCREMENTAL_HINT = "开启后刷新时保留当前仍存活的旧节点，仅清理失效旧节点，并合并新订阅内容；关闭后仅保留刷新后的订阅内容。";
 const SUBSCRIPTION_CHAIN_HINT = "线路节点负责中转，落地节点负责最终出口。节点属于多个订阅时，线路节点设置优先。";
@@ -164,6 +166,7 @@ function subscriptionToEditForm(subscription: Subscription): SubscriptionEditFor
     ephemeral: subscription.ephemeral,
     incremental_alive_nodes: subscription.incremental_alive_nodes,
     default_routing_disabled: subscription.default_routing_disabled,
+    active_probe_disabled: subscription.active_probe_disabled,
     chain_mode: subscriptionChainMode(subscription),
   };
 }
@@ -259,6 +262,7 @@ export function SubscriptionPage() {
       ephemeral: false,
       incremental_alive_nodes: false,
       default_routing_disabled: false,
+      active_probe_disabled: false,
       chain_mode: "off",
     },
   });
@@ -279,6 +283,7 @@ export function SubscriptionPage() {
       ephemeral: false,
       incremental_alive_nodes: false,
       default_routing_disabled: false,
+      active_probe_disabled: false,
       chain_mode: "off",
     },
   });
@@ -350,6 +355,7 @@ export function SubscriptionPage() {
         ephemeral: false,
         incremental_alive_nodes: false,
         default_routing_disabled: false,
+        active_probe_disabled: false,
         chain_mode: "off",
       });
       showToast("success", t("订阅 {{name}} 创建成功", { name: created.name }));
@@ -373,6 +379,7 @@ export function SubscriptionPage() {
         ephemeral: formData.ephemeral,
         incremental_alive_nodes: formData.incremental_alive_nodes,
         default_routing_disabled: formData.default_routing_disabled,
+        active_probe_disabled: formData.active_probe_disabled,
         chain_proxy: formData.chain_mode === "landing",
         chain_relay: formData.chain_mode === "relay",
         ...(formData.source_type === "remote"
@@ -527,6 +534,7 @@ export function SubscriptionPage() {
       ephemeral: values.ephemeral,
       incremental_alive_nodes: values.incremental_alive_nodes,
       default_routing_disabled: values.default_routing_disabled,
+      active_probe_disabled: values.active_probe_disabled,
       chain_proxy: values.chain_mode === "landing",
       chain_relay: values.chain_mode === "relay",
       ...(values.source_type === "remote"
@@ -1075,6 +1083,22 @@ export function SubscriptionPage() {
                       <Switch id="edit-sub-default-routing-disabled" {...editForm.register("default_routing_disabled")} />
                     </div>
 
+
+                    <div className="subscription-switch-item">
+                      <label className="subscription-switch-label" htmlFor="edit-sub-active-probe-disabled">
+                        <span>{t("禁用主动探测")}</span>
+                        <span
+                          className="subscription-info-icon"
+                          title={t(SUBSCRIPTION_ACTIVE_PROBE_HINT)}
+                          aria-label={t(SUBSCRIPTION_ACTIVE_PROBE_HINT)}
+                          tabIndex={0}
+                        >
+                          <Info size={13} />
+                        </span>
+                      </label>
+                      <Switch id="edit-sub-active-probe-disabled" {...editForm.register("active_probe_disabled")} />
+                    </div>
+
                     <div className="field-group">
                       <label className="field-label field-label-with-info" htmlFor="edit-sub-chain-mode">
                         <span>{t("链式代理")}</span>
@@ -1337,6 +1361,22 @@ export function SubscriptionPage() {
                     </span>
                   </label>
                   <Switch id="create-sub-default-routing-disabled" {...createForm.register("default_routing_disabled")} />
+                </div>
+
+
+                <div className="subscription-switch-item">
+                  <label className="subscription-switch-label" htmlFor="create-sub-active-probe-disabled">
+                    <span>{t("禁用主动探测")}</span>
+                    <span
+                      className="subscription-info-icon"
+                      title={t(SUBSCRIPTION_ACTIVE_PROBE_HINT)}
+                      aria-label={t(SUBSCRIPTION_ACTIVE_PROBE_HINT)}
+                      tabIndex={0}
+                    >
+                      <Info size={13} />
+                    </span>
+                  </label>
+                  <Switch id="create-sub-active-probe-disabled" {...createForm.register("active_probe_disabled")} />
                 </div>
 
                 <div className="field-group">

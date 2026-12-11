@@ -377,6 +377,7 @@ func bootstrapTopology(
 		sub.SetContent(ms.Content)
 		sub.SetIncrementalAliveNodes(ms.IncrementalAliveNodes)
 		sub.SetDefaultRoutingDisabled(ms.DefaultRoutingDisabled)
+		sub.SetActiveProbeDisabled(ms.ActiveProbeDisabled)
 		sub.SetChainConfig(ms.ChainProxy, ms.ChainRelay)
 		sub.SetEphemeralNodeEvictDelayNs(ms.EphemeralNodeEvictDelayNs)
 		sub.CreatedAtNs = ms.CreatedAtNs
