@@ -12,6 +12,9 @@ on:
       - master
       - main
       - 'feat/**'
+    paths-ignore:
+      - '**.md'
+      - 'doc/**'
     tags:
       - 'fork-v*'
   workflow_dispatch:

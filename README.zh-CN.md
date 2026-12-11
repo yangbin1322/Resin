@@ -16,6 +16,19 @@
 
 ---
 
+> [!NOTE]
+> **这是 [Resinat/Resin](https://github.com/Resinat/Resin) 的 fork**，在上游基础上增加了：
+>
+> - **按订阅禁用主动探测**：按流量计费的代理不再被周期性探测消耗流量；
+> - **订阅流量统计与上限**：按订阅统计真实流量（含探测），到达上限自动停用并断开连接，可重置 / 校准；
+> - **导出节点分享链接**：`GET /api/v1/nodes/export`，一键生成 v2rayN 订阅，支持地区 / 协议 / 延迟筛选与仅导出 Token；
+> - **网关模式导出**：生成指向 Resin 自身的 socks/http 入口，粘性出口 + 故障切换，不暴露上游凭据；
+> - **镜像自动构建**：`ghcr.io/yangbin1322/resin`（标签 `fork-latest`、`sha-xxxxxxx`）。
+>
+> 详细说明见 **[doc/fork-features.zh-CN.md](doc/fork-features.zh-CN.md)**。使用本 fork 时，将下文 Quick Start 中的镜像替换为 `ghcr.io/yangbin1322/resin:fork-latest`。
+
+[![Fork Image](https://github.com/yangbin1322/Resin/actions/workflows/fork-image.yml/badge.svg)](https://github.com/yangbin1322/Resin/actions/workflows/fork-image.yml)
+
 **Resin** 是一个专为接管海量节点设计的**高性能智能代理池网关**。
 
 它用于在上层屏蔽底层代理节点的不稳定性，将分散节点聚合为一个支持 **“会话保持（粘性路由）”** 的统一代理入口。

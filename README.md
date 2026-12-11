@@ -18,6 +18,19 @@
 
 ---
 
+> [!NOTE]
+> **This is a fork of [Resinat/Resin](https://github.com/Resinat/Resin)** that adds:
+>
+> - **Per-subscription active probe opt-out** — metered proxies are not drained by periodic probes;
+> - **Subscription traffic metering & quota** — real per-subscription traffic (probes included); auto-disable and cut connections at the quota, with reset / calibrate;
+> - **Share-link export** — `GET /api/v1/nodes/export` produces a v2rayN subscription with region / protocol / latency filters and an export-only token;
+> - **Gateway export** — socks/http entries pointing at Resin itself: sticky exits and failover without exposing upstream credentials;
+> - **Image CI** — `ghcr.io/yangbin1322/resin` (tags `fork-latest`, `sha-xxxxxxx`).
+>
+> See **[doc/fork-features.md](doc/fork-features.md)**. When using this fork, replace the image in Quick Start with `ghcr.io/yangbin1322/resin:fork-latest`.
+
+[![Fork Image](https://github.com/yangbin1322/Resin/actions/workflows/fork-image.yml/badge.svg)](https://github.com/yangbin1322/Resin/actions/workflows/fork-image.yml)
+
 **Resin** is a **high-performance intelligent proxy pool gateway** built for operating massive numbers of proxy nodes.
 
 It helps shield your services from unstable underlying proxy nodes by aggregating distributed proxy resources into a unified proxy entrypoint with **session stickiness (sticky routing)**.
