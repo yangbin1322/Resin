@@ -115,6 +115,22 @@ func TestSubscriptionTrafficQuotaFlow(t *testing.T) {
 		t.Fatalf("unknown field: %d", rec.Code)
 	}
 
+	// Lowering the quota below current usage on an enabled subscription is
+	// accepted; the meter disables it on the next tick.
+	if rec := doJSONRequest(t, srv, http.MethodPost, path+"/actions/reset-traffic", map[string]any{"used_bytes": 100}, true); rec.Code != http.StatusOK {
+		t.Fatalf("calibrate: %d", rec.Code)
+	}
+	if rec := doJSONRequest(t, srv, http.MethodPatch, path, map[string]any{"traffic_quota_bytes": 50}, true); rec.Code != http.StatusOK {
+		t.Fatalf("lower quota on enabled sub: %d %s", rec.Code, rec.Body.String())
+	}
+	meter.Tick()
+	if body := decodeJSONMap(t, doJSONRequest(t, srv, http.MethodGet, path, nil, true)); body["enabled"] != false {
+		t.Fatalf("lowered quota should disable: %v", body)
+	}
+	if rec := doJSONRequest(t, srv, http.MethodPatch, path, map[string]any{"traffic_quota_bytes": 5000, "enabled": true}, true); rec.Code != http.StatusOK {
+		t.Fatalf("restore: %d %s", rec.Code, rec.Body.String())
+	}
+
 	// Persisted across a reload.
 	rows, err := cp.Engine.ListSubscriptions()
 	if err != nil {

@@ -508,7 +508,9 @@ func (s *ControlPlaneService) updateSubscriptionLocked(sub *subscription.Subscri
 		}
 		newTrafficQuota = q
 	}
-	if newEnabled && (enabledChanged || newTrafficQuota != sub.TrafficQuotaBytes()) && s.quotaBlocksEnable(id, newTrafficQuota) {
+	// Only refuse turning a subscription back on while over quota. Lowering the
+	// quota of an enabled subscription is allowed; the meter then disables it.
+	if newEnabled && enabledChanged && s.quotaBlocksEnable(id, newTrafficQuota) {
 		return nil, invalidArg("traffic quota exceeded: raise traffic_quota_bytes or reset traffic usage before enabling")
 	}
 
