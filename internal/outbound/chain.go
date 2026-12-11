@@ -8,6 +8,7 @@ import (
 
 	"github.com/Resinat/Resin/internal/node"
 	"github.com/Resinat/Resin/internal/routing"
+	"github.com/Resinat/Resin/internal/traffic"
 	"github.com/sagernet/sing-box/adapter"
 	sbOutbound "github.com/sagernet/sing-box/adapter/outbound"
 	M "github.com/sagernet/sing/common/metadata"
@@ -56,6 +57,8 @@ type nodeOutbound struct {
 	closed     atomic.Bool
 	checkRelay func() error
 	upstream   *chainDialer
+	// counter accounts bytes for traffic quotas; nil disables accounting.
+	counter *traffic.Counter
 }
 
 func (n *nodeOutbound) RoutingVersion() uint64  { return n.version }
@@ -87,13 +90,17 @@ func (n *nodeOutbound) DialContext(ctx context.Context, network string, destinat
 	if n.closed.Load() {
 		return nil, ErrOutboundNotReady
 	}
+	if n.counter != nil && n.counter.Blocked() {
+		return nil, traffic.ErrQuotaExceeded
+	}
 	if n.checkRelay != nil {
 		if err := n.checkRelay(); err != nil {
 			return nil, err
 		}
 	}
 	if n.upstream == nil {
-		return n.Outbound.DialContext(ctx, network, destination)
+		conn, err := n.Outbound.DialContext(ctx, network, destination)
+		return n.countConn(conn), err
 	}
 	attempt := new(chainAttempt)
 	ctx = context.WithValue(ctx, chainAttemptKey{}, attempt)
@@ -101,11 +108,14 @@ func (n *nodeOutbound) DialContext(ctx context.Context, network string, destinat
 	if bound := attempt.binding.Load(); bound != nil {
 		err = (node.RelayInfo{Binding: bound}).WrapError(err)
 	}
-	return conn, err
+	return n.countConn(conn), err
 }
 func (n *nodeOutbound) ListenPacket(ctx context.Context, destination M.Socksaddr) (net.PacketConn, error) {
 	if n.closed.Load() {
 		return nil, ErrOutboundNotReady
+	}
+	if n.counter != nil && n.counter.Blocked() {
+		return nil, traffic.ErrQuotaExceeded
 	}
 	if n.checkRelay != nil {
 		if err := n.checkRelay(); err != nil {
@@ -113,7 +123,8 @@ func (n *nodeOutbound) ListenPacket(ctx context.Context, destination M.Socksaddr
 		}
 	}
 	if n.upstream == nil {
-		return n.Outbound.ListenPacket(ctx, destination)
+		conn, err := n.Outbound.ListenPacket(ctx, destination)
+		return n.countPacketConn(conn), err
 	}
 	attempt := new(chainAttempt)
 	ctx = context.WithValue(ctx, chainAttemptKey{}, attempt)
@@ -121,7 +132,21 @@ func (n *nodeOutbound) ListenPacket(ctx context.Context, destination M.Socksaddr
 	if bound := attempt.binding.Load(); bound != nil {
 		err = (node.RelayInfo{Binding: bound}).WrapError(err)
 	}
-	return conn, err
+	return n.countPacketConn(conn), err
+}
+
+func (n *nodeOutbound) countConn(conn net.Conn) net.Conn {
+	if conn == nil || n.counter == nil {
+		return conn
+	}
+	return traffic.WrapConn(conn, n.counter)
+}
+
+func (n *nodeOutbound) countPacketConn(conn net.PacketConn) net.PacketConn {
+	if conn == nil || n.counter == nil {
+		return conn
+	}
+	return traffic.WrapPacketConn(conn, n.counter)
 }
 
 type builderFunc func(json.RawMessage) (adapter.Outbound, error)

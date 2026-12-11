@@ -15,6 +15,11 @@ export type Subscription = {
   enabled: boolean;
   default_routing_disabled: boolean;
   active_probe_disabled: boolean;
+  traffic_quota_bytes: number;
+  traffic_upload_bytes: number;
+  traffic_download_bytes: number;
+  traffic_used_bytes: number;
+  traffic_quota_exceeded: boolean;
   created_at: string;
   last_checked?: string;
   last_updated?: string;
@@ -37,6 +42,7 @@ export type SubscriptionCreateInput = {
   enabled?: boolean;
   default_routing_disabled?: boolean;
   active_probe_disabled?: boolean;
+  traffic_quota_bytes?: number;
   ephemeral?: boolean;
   incremental_alive_nodes?: boolean;
   chain_proxy?: boolean;
@@ -52,6 +58,7 @@ export type SubscriptionUpdateInput = {
   enabled?: boolean;
   default_routing_disabled?: boolean;
   active_probe_disabled?: boolean;
+  traffic_quota_bytes?: number;
   ephemeral?: boolean;
   incremental_alive_nodes?: boolean;
   chain_proxy?: boolean;

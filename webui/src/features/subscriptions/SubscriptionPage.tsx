@@ -23,6 +23,7 @@ import { readPageSize, savePageSize } from "../../lib/page-size";
 import { formatDateTime, formatGoDuration, formatRelativeTime } from "../../lib/time";
 import {
   cleanupSubscriptionCircuitOpenNodes,
+  resetSubscriptionTraffic,
   createSubscription,
   deleteSubscription,
   listSubscriptions,
@@ -61,6 +62,7 @@ const subscriptionCreateSchema = z.object({
   incremental_alive_nodes: z.boolean(),
   default_routing_disabled: z.boolean(),
   active_probe_disabled: z.boolean(),
+  traffic_quota_gb: z.string().trim().regex(/^(\d+(\.\d+)?)?$/, "流量上限必须是数字（GB），留空表示不限"),
   chain_mode: z.enum(["off", "relay", "landing"]),
 }).superRefine((value, ctx) => {
   const url = value.url.trim();
@@ -91,6 +93,34 @@ const LOCAL_SOURCE_UPDATE_INTERVAL = "12h";
 const SUBSCRIPTION_DISABLE_HINT = "禁用订阅后，相关节点不会参与平台路由、健康统计或自动探测。";
 const SUBSCRIPTION_DEFAULT_ROUTING_HINT = "默认不被平台路由，只有平台明确在正则过滤规则匹配到此订阅的节点才接受路由。";
 const SUBSCRIPTION_ACTIVE_PROBE_HINT = "关闭周期性主动探测（延迟/出口），适合按流量计费的代理。节点仅在首次加入（获取出口 IP）和熔断恢复时探测一次。";
+const SUBSCRIPTION_TRAFFIC_QUOTA_HINT = "该订阅节点的总流量上限（上行+下行，含探测流量），1 GB = 1024³ 字节。达到上限后自动停用订阅并断开连接。留空或 0 表示不限。";
+const BYTES_PER_GB = 1024 * 1024 * 1024;
+
+function bytesToGBInput(bytes: number): string {
+  if (!bytes) {
+    return "";
+  }
+  return String(Math.round((bytes / BYTES_PER_GB) * 1000) / 1000);
+}
+
+function gbInputToBytes(value: string): number {
+  const gb = Number.parseFloat(value.trim());
+  if (!Number.isFinite(gb) || gb <= 0) {
+    return 0;
+  }
+  return Math.round(gb * BYTES_PER_GB);
+}
+
+function formatTrafficBytes(bytes: number): string {
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let value = bytes;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  return `${unit === 0 ? value : value.toFixed(2)} ${units[unit]}`;
+}
 const SUBSCRIPTION_EPHEMERAL_HINT = "临时订阅的非健康节点会在一段时间后被自动删除。订阅本身不会被删除。";
 const SUBSCRIPTION_INCREMENTAL_HINT = "开启后刷新时保留当前仍存活的旧节点，仅清理失效旧节点，并合并新订阅内容；关闭后仅保留刷新后的订阅内容。";
 const SUBSCRIPTION_CHAIN_HINT = "线路节点负责中转，落地节点负责最终出口。节点属于多个订阅时，线路节点设置优先。";
@@ -167,6 +197,7 @@ function subscriptionToEditForm(subscription: Subscription): SubscriptionEditFor
     incremental_alive_nodes: subscription.incremental_alive_nodes,
     default_routing_disabled: subscription.default_routing_disabled,
     active_probe_disabled: subscription.active_probe_disabled,
+    traffic_quota_gb: bytesToGBInput(subscription.traffic_quota_bytes),
     chain_mode: subscriptionChainMode(subscription),
   };
 }
@@ -263,6 +294,7 @@ export function SubscriptionPage() {
       incremental_alive_nodes: false,
       default_routing_disabled: false,
       active_probe_disabled: false,
+      traffic_quota_gb: "",
       chain_mode: "off",
     },
   });
@@ -284,6 +316,7 @@ export function SubscriptionPage() {
       incremental_alive_nodes: false,
       default_routing_disabled: false,
       active_probe_disabled: false,
+      traffic_quota_gb: "",
       chain_mode: "off",
     },
   });
@@ -356,6 +389,7 @@ export function SubscriptionPage() {
         incremental_alive_nodes: false,
         default_routing_disabled: false,
         active_probe_disabled: false,
+        traffic_quota_gb: "",
         chain_mode: "off",
       });
       showToast("success", t("订阅 {{name}} 创建成功", { name: created.name }));
@@ -380,6 +414,7 @@ export function SubscriptionPage() {
         incremental_alive_nodes: formData.incremental_alive_nodes,
         default_routing_disabled: formData.default_routing_disabled,
         active_probe_disabled: formData.active_probe_disabled,
+        traffic_quota_bytes: gbInputToBytes(formData.traffic_quota_gb),
         chain_proxy: formData.chain_mode === "landing",
         chain_relay: formData.chain_mode === "relay",
         ...(formData.source_type === "remote"
@@ -524,6 +559,30 @@ export function SubscriptionPage() {
     },
   });
 
+  const resetTrafficMutation = useMutation({
+    mutationFn: async ({ subscription, usedBytes }: { subscription: Subscription; usedBytes: number }) =>
+      resetSubscriptionTraffic(subscription.id, usedBytes),
+    onSuccess: async (updated) => {
+      await invalidateSubscriptions();
+      showToast("success", t("订阅 {{name}} 流量已设置为 {{used}}", { name: updated.name, used: formatTrafficBytes(updated.traffic_used_bytes) }));
+    },
+    onError: (error) => {
+      showToast("error", formatApiErrorMessage(error, t));
+    },
+  });
+
+  const handleResetTraffic = async (subscription: Subscription) => {
+    const input = window.prompt(t("将已用流量设置为多少 GB？留空或 0 表示清零（可填写服务商后台显示的已用量以校准）。"), "0");
+    if (input === null) {
+      return;
+    }
+    if (input.trim() !== "" && !/^\d+(\.\d+)?$/.test(input.trim())) {
+      showToast("error", t("请输入数字（GB）"));
+      return;
+    }
+    await resetTrafficMutation.mutateAsync({ subscription, usedBytes: gbInputToBytes(input) });
+  };
+
   const onCreateSubmit = createForm.handleSubmit(async (values) => {
     const payload = {
       name: values.name.trim(),
@@ -535,6 +594,7 @@ export function SubscriptionPage() {
       incremental_alive_nodes: values.incremental_alive_nodes,
       default_routing_disabled: values.default_routing_disabled,
       active_probe_disabled: values.active_probe_disabled,
+      traffic_quota_bytes: gbInputToBytes(values.traffic_quota_gb),
       chain_proxy: values.chain_mode === "landing",
       chain_relay: values.chain_mode === "relay",
       ...(values.source_type === "remote"
@@ -655,6 +715,19 @@ export function SubscriptionPage() {
         cell: (info) => {
           const s = info.row.original;
           return `${s.healthy_node_count} / ${s.node_count}`;
+        },
+      }),
+      col.display({
+        id: "traffic",
+        header: t("流量"),
+        cell: (info) => {
+          const s = info.row.original;
+          const used = formatTrafficBytes(s.traffic_used_bytes);
+          if (!s.traffic_quota_bytes) {
+            return used;
+          }
+          const text = `${used} / ${formatTrafficBytes(s.traffic_quota_bytes)}`;
+          return s.traffic_quota_exceeded ? <span className="field-error">{text}</span> : text;
         },
       }),
       col.display({
@@ -1099,6 +1172,76 @@ export function SubscriptionPage() {
                       <Switch id="edit-sub-active-probe-disabled" {...editForm.register("active_probe_disabled")} />
                     </div>
 
+
+
+                    <div className="field-group">
+
+
+                      <label className="field-label field-label-with-info" htmlFor="edit-sub-traffic-quota">
+
+
+                        <span>{t("流量上限 (GB)")}</span>
+
+
+                        <span
+
+
+                          className="subscription-info-icon"
+
+
+                          title={t(SUBSCRIPTION_TRAFFIC_QUOTA_HINT)}
+
+
+                          aria-label={t(SUBSCRIPTION_TRAFFIC_QUOTA_HINT)}
+
+
+                          tabIndex={0}
+
+
+                        >
+
+
+                          <Info size={13} />
+
+
+                        </span>
+
+
+                      </label>
+
+
+                      <Input
+
+
+                        id="edit-sub-traffic-quota"
+
+
+                        placeholder={t("不限")}
+
+
+                        inputMode="decimal"
+
+
+                        invalid={Boolean(editForm.formState.errors.traffic_quota_gb)}
+
+
+                        {...editForm.register("traffic_quota_gb")}
+
+
+                      />
+
+
+                      {editForm.formState.errors.traffic_quota_gb?.message ? (
+
+
+                        <p className="field-error">{t(editForm.formState.errors.traffic_quota_gb.message)}</p>
+
+
+                      ) : null}
+
+
+                    </div>
+
                     <div className="field-group">
                       <label className="field-label field-label-with-info" htmlFor="edit-sub-chain-mode">
                         <span>{t("链式代理")}</span>
@@ -1165,6 +1308,29 @@ export function SubscriptionPage() {
                       disabled={cleanupCircuitOpenNodesMutation.isPending}
                     >
                       {cleanupCircuitOpenNodesMutation.isPending ? t("清理中...") : t("立即清理")}
+                    </Button>
+                  </div>
+
+                  <div className="platform-op-item">
+                    <div className="platform-op-copy">
+                      <h5>{t("流量统计")}</h5>
+                      <p className="platform-op-hint">
+                        {t("已用 {{used}}（上行 {{up}} / 下行 {{down}}）", {
+                          used: formatTrafficBytes(selectedSubscription.traffic_used_bytes),
+                          up: formatTrafficBytes(selectedSubscription.traffic_upload_bytes),
+                          down: formatTrafficBytes(selectedSubscription.traffic_download_bytes),
+                        })}
+                        {selectedSubscription.traffic_quota_bytes
+                          ? ` · ${t("上限 {{quota}}", { quota: formatTrafficBytes(selectedSubscription.traffic_quota_bytes) })}`
+                          : ""}
+                      </p>
+                    </div>
+                    <Button
+                      variant="secondary"
+                      onClick={() => void handleResetTraffic(selectedSubscription)}
+                      disabled={resetTrafficMutation.isPending}
+                    >
+                      {resetTrafficMutation.isPending ? t("处理中...") : t("重置/校准")}
                     </Button>
                   </div>
 
@@ -1377,6 +1543,76 @@ export function SubscriptionPage() {
                     </span>
                   </label>
                   <Switch id="create-sub-active-probe-disabled" {...createForm.register("active_probe_disabled")} />
+                </div>
+
+
+
+                <div className="field-group">
+
+
+                  <label className="field-label field-label-with-info" htmlFor="create-sub-traffic-quota">
+
+
+                    <span>{t("流量上限 (GB)")}</span>
+
+
+                    <span
+
+
+                      className="subscription-info-icon"
+
+
+                      title={t(SUBSCRIPTION_TRAFFIC_QUOTA_HINT)}
+
+
+                      aria-label={t(SUBSCRIPTION_TRAFFIC_QUOTA_HINT)}
+
+
+                      tabIndex={0}
+
+
+                    >
+
+
+                      <Info size={13} />
+
+
+                    </span>
+
+
+                  </label>
+
+
+                  <Input
+
+
+                    id="create-sub-traffic-quota"
+
+
+                    placeholder={t("不限")}
+
+
+                    inputMode="decimal"
+
+
+                    invalid={Boolean(createForm.formState.errors.traffic_quota_gb)}
+
+
+                    {...createForm.register("traffic_quota_gb")}
+
+
+                  />
+
+
+                  {createForm.formState.errors.traffic_quota_gb?.message ? (
+
+
+                    <p className="field-error">{t(createForm.formState.errors.traffic_quota_gb.message)}</p>
+
+
+                  ) : null}
+
+
                 </div>
 
                 <div className="field-group">

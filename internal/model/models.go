@@ -29,6 +29,7 @@ type Subscription struct {
 	Enabled                   bool   `json:"enabled"`
 	DefaultRoutingDisabled    bool   `json:"default_routing_disabled"`
 	ActiveProbeDisabled       bool   `json:"active_probe_disabled"`
+	TrafficQuotaBytes         int64  `json:"traffic_quota_bytes"`
 	Ephemeral                 bool   `json:"ephemeral"`
 	IncrementalAliveNodes     bool   `json:"incremental_alive_nodes"`
 	ChainProxy                bool   `json:"chain_proxy"`
@@ -112,6 +113,15 @@ type Lease struct {
 type LeaseKey struct {
 	PlatformID string
 	Account    string
+}
+
+// SubscriptionTraffic is the accumulated traffic carried by a subscription's
+// nodes (proxy traffic and probes alike), used for traffic quotas.
+type SubscriptionTraffic struct {
+	SubscriptionID string `json:"subscription_id"`
+	UploadBytes    int64  `json:"upload_bytes"`
+	DownloadBytes  int64  `json:"download_bytes"`
+	UpdatedAtNs    int64  `json:"updated_at_ns"`
 }
 
 // SubscriptionNode links a subscription to a node with tags.

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json"
 	"net/http"
 	"strings"
 
@@ -158,6 +159,43 @@ func HandleRefreshSubscription(cp *service.ControlPlaneService) http.HandlerFunc
 			return
 		}
 		WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	}
+}
+
+// HandleResetSubscriptionTraffic returns a handler for
+// POST /api/v1/subscriptions/{id}/actions/reset-traffic.
+// Optional body: {"used_bytes": N} to calibrate against the provider dashboard.
+func HandleResetSubscriptionTraffic(cp *service.ControlPlaneService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, ok := requireUUIDPathParam(w, r, "id", "subscription_id")
+		if !ok {
+			return
+		}
+		raw, ok := readRawBodyOrWriteInvalid(w, r)
+		if !ok {
+			return
+		}
+		var used int64
+		if len(strings.TrimSpace(string(raw))) > 0 {
+			var body struct {
+				UsedBytes *int64 `json:"used_bytes"`
+			}
+			dec := json.NewDecoder(strings.NewReader(string(raw)))
+			dec.DisallowUnknownFields()
+			if err := dec.Decode(&body); err != nil {
+				writeInvalidArgument(w, "invalid request body: "+err.Error())
+				return
+			}
+			if body.UsedBytes != nil {
+				used = *body.UsedBytes
+			}
+		}
+		resp, err := cp.ResetSubscriptionTraffic(id, used)
+		if err != nil {
+			writeServiceError(w, err)
+			return
+		}
+		WriteJSON(w, http.StatusOK, resp)
 	}
 }
 

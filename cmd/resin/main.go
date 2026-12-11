@@ -29,6 +29,7 @@ import (
 	"github.com/Resinat/Resin/internal/state"
 	"github.com/Resinat/Resin/internal/subscription"
 	"github.com/Resinat/Resin/internal/topology"
+	"github.com/Resinat/Resin/internal/traffic"
 )
 
 type topologyRuntime struct {
@@ -41,6 +42,7 @@ type topologyRuntime struct {
 	leaseCleaner     *routing.LeaseCleaner
 	outboundMgr      *outbound.OutboundManager
 	singboxBuilder   *outbound.SingboxBuilder // for Close on shutdown
+	trafficMeter     *traffic.Meter
 }
 
 const downloadUserAgent = "clash.meta"
@@ -246,6 +248,8 @@ func newTopologyRuntime(
 		return nil, fmt.Errorf("singbox builder: %w", err)
 	}
 	outboundMgr := outbound.NewOutboundManager(pool, singboxBuilder)
+	trafficMeter := newTrafficMeter(engine, pool, subManager)
+	outboundMgr.SetTrafficCounter(trafficMeter.CounterFor)
 	relaySelector := routing.NewRelaySelector(pool,
 		func() []string { return runtimeConfigSnapshot(runtimeCfg).LatencyAuthorities },
 		func() time.Duration { return time.Duration(runtimeConfigSnapshot(runtimeCfg).P2CLatencyWindow) },
@@ -343,7 +347,53 @@ func newTopologyRuntime(
 		ephemeralCleaner: ephemeralCleaner,
 		outboundMgr:      outboundMgr,
 		singboxBuilder:   singboxBuilder,
+		trafficMeter:     trafficMeter,
 	}, nil
+}
+
+// newTrafficMeter wires per-subscription traffic accounting to the pool.
+func newTrafficMeter(engine *state.StateEngine, pool *topology.GlobalNodePool, subManager *topology.SubscriptionManager) *traffic.Meter {
+	holds := func(sub *subscription.Subscription, h node.Hash) bool {
+		managed, ok := sub.ManagedNodes().LoadNode(h)
+		return ok && !managed.Evicted
+	}
+	return traffic.NewMeter(traffic.Config{
+		Store: engine,
+		HoldersOf: func(h node.Hash) []string {
+			entry, ok := pool.GetEntry(h)
+			if !ok {
+				return nil
+			}
+			var ids []string
+			for _, id := range entry.SubscriptionIDs() {
+				if sub := subManager.Lookup(id); sub != nil && holds(sub, h) {
+					ids = append(ids, id)
+				}
+			}
+			return ids
+		},
+		NodesOf: func(subID string) []node.Hash {
+			sub := subManager.Lookup(subID)
+			if sub == nil {
+				return nil
+			}
+			var hashes []node.Hash
+			sub.ManagedNodes().RangeNodes(func(h node.Hash, managed subscription.ManagedNode) bool {
+				if !managed.Evicted {
+					hashes = append(hashes, h)
+				}
+				return true
+			})
+			return hashes
+		},
+		SubInfo: func(subID string) (traffic.SubInfo, bool) {
+			sub := subManager.Lookup(subID)
+			if sub == nil {
+				return traffic.SubInfo{}, false
+			}
+			return traffic.SubInfo{Name: sub.Name(), Enabled: sub.Enabled(), Quota: sub.TrafficQuotaBytes()}, true
+		},
+	})
 }
 
 func markNodeRemovedDirty(engine *state.StateEngine, hash node.Hash, entry *node.NodeEntry) {
@@ -378,6 +428,7 @@ func bootstrapTopology(
 		sub.SetIncrementalAliveNodes(ms.IncrementalAliveNodes)
 		sub.SetDefaultRoutingDisabled(ms.DefaultRoutingDisabled)
 		sub.SetActiveProbeDisabled(ms.ActiveProbeDisabled)
+		sub.SetTrafficQuotaBytes(ms.TrafficQuotaBytes)
 		sub.SetChainConfig(ms.ChainProxy, ms.ChainRelay)
 		sub.SetEphemeralNodeEvictDelayNs(ms.EphemeralNodeEvictDelayNs)
 		sub.CreatedAtNs = ms.CreatedAtNs

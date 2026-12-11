@@ -23,6 +23,11 @@ function normalizeSubscription(raw: ApiSubscription): Subscription {
     content: raw.content ?? "",
     default_routing_disabled: raw.default_routing_disabled === true,
     active_probe_disabled: raw.active_probe_disabled === true,
+    traffic_quota_bytes: raw.traffic_quota_bytes ?? 0,
+    traffic_upload_bytes: raw.traffic_upload_bytes ?? 0,
+    traffic_download_bytes: raw.traffic_download_bytes ?? 0,
+    traffic_used_bytes: raw.traffic_used_bytes ?? 0,
+    traffic_quota_exceeded: raw.traffic_quota_exceeded === true,
     last_checked: raw.last_checked || "",
     last_updated: raw.last_updated || "",
     last_error: raw.last_error || "",
@@ -96,4 +101,12 @@ export async function cleanupSubscriptionCircuitOpenNodes(id: string): Promise<n
     method: "POST",
   });
   return data.cleaned_count;
+}
+
+export async function resetSubscriptionTraffic(id: string, usedBytes = 0): Promise<Subscription> {
+  const data = await apiRequest<ApiSubscription>(`${basePath}/${id}/actions/reset-traffic`, {
+    method: "POST",
+    body: { used_bytes: usedBytes },
+  });
+  return normalizeSubscription(data);
 }

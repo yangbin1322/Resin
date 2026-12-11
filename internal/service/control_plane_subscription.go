@@ -38,6 +38,11 @@ type SubscriptionResponse struct {
 	Enabled                 bool   `json:"enabled"`
 	DefaultRoutingDisabled  bool   `json:"default_routing_disabled"`
 	ActiveProbeDisabled     bool   `json:"active_probe_disabled"`
+	TrafficQuotaBytes       int64  `json:"traffic_quota_bytes"`
+	TrafficUploadBytes      int64  `json:"traffic_upload_bytes"`
+	TrafficDownloadBytes    int64  `json:"traffic_download_bytes"`
+	TrafficUsedBytes        int64  `json:"traffic_used_bytes"`
+	TrafficQuotaExceeded    bool   `json:"traffic_quota_exceeded"`
 	CreatedAt               string `json:"created_at"`
 	LastChecked             string `json:"last_checked,omitempty"`
 	LastUpdated             string `json:"last_updated,omitempty"`
@@ -94,7 +99,51 @@ func (s *ControlPlaneService) subToResponse(sub *subscription.Subscription) Subs
 		resp.LastUpdated = time.Unix(0, lu).UTC().Format(time.RFC3339Nano)
 	}
 	resp.LastError = sub.GetLastError()
+	resp.TrafficQuotaBytes = sub.TrafficQuotaBytes()
+	if s != nil && s.Traffic != nil {
+		u := s.Traffic.Usage(sub.ID)
+		resp.TrafficUploadBytes = u.Upload
+		resp.TrafficDownloadBytes = u.Download
+		resp.TrafficUsedBytes = u.Total()
+		resp.TrafficQuotaExceeded = resp.TrafficQuotaBytes > 0 && resp.TrafficUsedBytes >= resp.TrafficQuotaBytes
+	}
 	return resp
+}
+
+// ResetSubscriptionTraffic sets a subscription's traffic usage (0 to reset,
+// or a value taken from the provider's dashboard to calibrate).
+func (s *ControlPlaneService) ResetSubscriptionTraffic(id string, usedBytes int64) (*SubscriptionResponse, error) {
+	sub := s.SubMgr.Lookup(id)
+	if sub == nil {
+		return nil, notFound("subscription not found")
+	}
+	if usedBytes < 0 {
+		return nil, invalidArg("used_bytes: must be non-negative")
+	}
+	if s.Traffic == nil {
+		return nil, invalidArg("traffic accounting is not enabled")
+	}
+	if err := s.Traffic.Reset(id, usedBytes); err != nil {
+		return nil, internal("persist traffic usage", err)
+	}
+	r := s.subToResponse(sub)
+	return &r, nil
+}
+
+// quotaBlocksEnable reports whether enabling a subscription must be refused
+// because it is already over its traffic quota.
+func (s *ControlPlaneService) quotaBlocksEnable(id string, quota int64) bool {
+	if s == nil || s.Traffic == nil || quota <= 0 {
+		return false
+	}
+	return s.Traffic.Usage(id).Total() >= quota
+}
+
+func parseTrafficQuota(v int64) (int64, *ServiceError) {
+	if v < 0 {
+		return 0, invalidArg("traffic_quota_bytes: must be non-negative (0 = unlimited)")
+	}
+	return v, nil
 }
 
 // ListSubscriptions returns all subscriptions, optionally filtered by enabled.
@@ -133,6 +182,7 @@ type CreateSubscriptionRequest struct {
 	Enabled                 *bool   `json:"enabled"`
 	DefaultRoutingDisabled  *bool   `json:"default_routing_disabled"`
 	ActiveProbeDisabled     *bool   `json:"active_probe_disabled"`
+	TrafficQuotaBytes       *int64  `json:"traffic_quota_bytes"`
 	Ephemeral               *bool   `json:"ephemeral"`
 	IncrementalAliveNodes   *bool   `json:"incremental_alive_nodes"`
 	ChainProxy              *bool   `json:"chain_proxy"`
@@ -218,6 +268,14 @@ func (s *ControlPlaneService) CreateSubscription(req CreateSubscriptionRequest) 
 	if req.ActiveProbeDisabled != nil {
 		activeProbeDisabled = *req.ActiveProbeDisabled
 	}
+	var trafficQuota int64
+	if req.TrafficQuotaBytes != nil {
+		q, verr := parseTrafficQuota(*req.TrafficQuotaBytes)
+		if verr != nil {
+			return nil, verr
+		}
+		trafficQuota = q
+	}
 	ephemeral := false
 	if req.Ephemeral != nil {
 		ephemeral = *req.Ephemeral
@@ -261,6 +319,7 @@ func (s *ControlPlaneService) CreateSubscription(req CreateSubscriptionRequest) 
 		Enabled:                   enabled,
 		DefaultRoutingDisabled:    defaultRoutingDisabled,
 		ActiveProbeDisabled:       activeProbeDisabled,
+		TrafficQuotaBytes:         trafficQuota,
 		Ephemeral:                 ephemeral,
 		IncrementalAliveNodes:     incrementalAliveNodes,
 		ChainProxy:                chainProxy,
@@ -280,6 +339,7 @@ func (s *ControlPlaneService) CreateSubscription(req CreateSubscriptionRequest) 
 	sub.SetIncrementalAliveNodes(incrementalAliveNodes)
 	sub.SetDefaultRoutingDisabled(defaultRoutingDisabled)
 	sub.SetActiveProbeDisabled(activeProbeDisabled)
+	sub.SetTrafficQuotaBytes(trafficQuota)
 	sub.SetChainConfig(chainProxy, chainRelay)
 	sub.SetEphemeralNodeEvictDelayNs(int64(ephemeralNodeEvictDelay))
 	sub.CreatedAtNs = now
@@ -438,6 +498,20 @@ func (s *ControlPlaneService) updateSubscriptionLocked(sub *subscription.Subscri
 		newActiveProbeDisabled = b
 	}
 
+	newTrafficQuota := sub.TrafficQuotaBytes()
+	if v, ok, err := patch.optionalInt("traffic_quota_bytes"); err != nil {
+		return nil, err
+	} else if ok {
+		q, verr := parseTrafficQuota(int64(v))
+		if verr != nil {
+			return nil, verr
+		}
+		newTrafficQuota = q
+	}
+	if newEnabled && (enabledChanged || newTrafficQuota != sub.TrafficQuotaBytes()) && s.quotaBlocksEnable(id, newTrafficQuota) {
+		return nil, invalidArg("traffic quota exceeded: raise traffic_quota_bytes or reset traffic usage before enabling")
+	}
+
 	newEphemeral := sub.Ephemeral()
 	if b, ok, err := patch.optionalBool("ephemeral"); err != nil {
 		return nil, err
@@ -488,6 +562,7 @@ func (s *ControlPlaneService) updateSubscriptionLocked(sub *subscription.Subscri
 		Enabled:                   newEnabled,
 		DefaultRoutingDisabled:    newDefaultRoutingDisabled,
 		ActiveProbeDisabled:       newActiveProbeDisabled,
+		TrafficQuotaBytes:         newTrafficQuota,
 		Ephemeral:                 newEphemeral,
 		IncrementalAliveNodes:     newIncrementalAliveNodes,
 		ChainProxy:                newChainProxy,
@@ -518,6 +593,7 @@ func (s *ControlPlaneService) updateSubscriptionLocked(sub *subscription.Subscri
 	sub.SetEnabled(newEnabled)
 	sub.SetDefaultRoutingDisabled(newDefaultRoutingDisabled)
 	sub.SetActiveProbeDisabled(newActiveProbeDisabled)
+	sub.SetTrafficQuotaBytes(newTrafficQuota)
 	sub.SetEphemeralNodeEvictDelayNs(newEphemeralNodeEvictDelay)
 	sub.UpdatedAtNs = now
 
@@ -573,6 +649,9 @@ func (s *ControlPlaneService) DeleteSubscription(id string) error {
 		s.SubMgr.Unregister(id)
 	})
 
+	if deleteErr == nil && s.Traffic != nil {
+		s.Traffic.Forget(id)
+	}
 	return deleteErr
 }
 

@@ -184,3 +184,60 @@ func TestExportNodes(t *testing.T) {
 		t.Fatalf("admin token on export: %d", rec.Code)
 	}
 }
+
+func TestExportGatewayMode(t *testing.T) {
+	_, cp, runtimeCfg := newControlPlaneTestServer(t)
+	env := *cp.EnvCfg
+	env.ProxyToken = "proxy-tok"
+	srv := NewServer(2260, testAdminToken, service.SystemInfo{}, runtimeCfg, &env, cp, 1<<20, nil, nil)
+	name := "Resi"
+	if _, err := cp.CreatePlatform(service.CreatePlatformRequest{Name: &name}); err != nil {
+		t.Fatal(err)
+	}
+
+	rec := exportRequest(t, srv, "/api/v1/nodes/export?mode=gateway&platform=Resi&count=2&proto=both&host=203.0.113.5&format=json", testAdminToken)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("gateway export: %d %s", rec.Code, rec.Body.String())
+	}
+	var resp exportResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp.Total != 4 {
+		t.Fatalf("total = %d items=%+v", resp.Total, resp.Items)
+	}
+	socks := resp.Items[0].Link
+	if !strings.HasPrefix(socks, "socks://") || !strings.Contains(socks, "@203.0.113.5:2260#") {
+		t.Fatalf("socks link = %s", socks)
+	}
+	cred := strings.TrimPrefix(strings.SplitN(socks, "@", 2)[0], "socks://")
+	decoded, err := base64.StdEncoding.DecodeString(cred)
+	if err != nil || string(decoded) != "Resi.acc1:proxy-tok" {
+		t.Fatalf("socks credentials = %q err=%v", decoded, err)
+	}
+	if resp.Items[1].Link != "http://Resi.acc1:proxy-tok@203.0.113.5:2260#Resin%20Resi%20acc1%20HTTP" {
+		t.Fatalf("http link = %s", resp.Items[1].Link)
+	}
+
+	// Explicit accounts, default host from request, base64 output.
+	rec = exportRequest(t, srv, "/api/v1/nodes/export?mode=gateway&platform=Resi&accounts=alice,bob&proto=http&format=plain", testAdminToken)
+	lines := strings.Split(rec.Body.String(), "\n")
+	if rec.Code != http.StatusOK || len(lines) != 2 || !strings.HasPrefix(lines[1], "http://Resi.bob:proxy-tok@example.com:2260#") {
+		t.Fatalf("explicit accounts: %d %q", rec.Code, rec.Body.String())
+	}
+
+	for path, code := range map[string]int{
+		"/api/v1/nodes/export?mode=gateway&platform=Nope":              http.StatusNotFound,
+		"/api/v1/nodes/export?mode=gateway&platform=Resi&proto=ftp":    http.StatusBadRequest,
+		"/api/v1/nodes/export?mode=gateway&platform=Resi&accounts=a:b": http.StatusBadRequest,
+		"/api/v1/nodes/export?mode=gateway&platform=Resi&count=0":      http.StatusBadRequest,
+		"/api/v1/nodes/export?mode=gateway&platform=Resi&count=1001":   http.StatusBadRequest,
+		"/api/v1/nodes/export?mode=weird":                              http.StatusBadRequest,
+		"/api/v1/nodes/export?mode=gateway&platform=Resi&port=70000":   http.StatusBadRequest,
+		"/api/v1/nodes/export?mode=gateway&platform=Resi&count=1000":   http.StatusOK,
+	} {
+		if rec := exportRequest(t, srv, path, testAdminToken); rec.Code != code {
+			t.Errorf("%s: %d, want %d (%s)", path, rec.Code, code, rec.Body.String())
+		}
+	}
+}

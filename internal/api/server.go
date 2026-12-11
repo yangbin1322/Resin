@@ -68,10 +68,12 @@ func NewServerWithAddress(
 	// via Bearer header or ?token= so subscription clients can use it.
 	if cp != nil {
 		exportToken := ""
+		gw := GatewayExportConfig{Port: port}
 		if envCfg != nil {
 			exportToken = envCfg.ExportToken
+			gw.ProxyToken = envCfg.ProxyToken
 		}
-		mux.Handle("GET /api/v1/nodes/export", ExportAuthMiddleware(adminToken, exportToken, HandleExportNodes(cp)))
+		mux.Handle("GET /api/v1/nodes/export", ExportAuthMiddleware(adminToken, exportToken, HandleExportNodes(cp, gw)))
 	}
 
 	// Authenticated routes
@@ -117,6 +119,7 @@ func NewServerWithAddress(
 		authed.Handle("DELETE /api/v1/subscriptions/{id}", HandleDeleteSubscription(cp))
 		authed.Handle("POST /api/v1/subscriptions/{id}/actions/refresh", HandleRefreshSubscription(cp))
 		authed.Handle("POST /api/v1/subscriptions/{id}/actions/cleanup-circuit-open-nodes", HandleCleanupSubscriptionCircuitOpenNodes(cp))
+		authed.Handle("POST /api/v1/subscriptions/{id}/actions/reset-traffic", HandleResetSubscriptionTraffic(cp))
 
 		// Account header rules.
 		authed.Handle("GET /api/v1/account-header-rules", HandleListRules(cp))

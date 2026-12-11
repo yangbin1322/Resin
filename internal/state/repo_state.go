@@ -310,8 +310,8 @@ func (r *StateRepo) UpsertSubscription(s model.Subscription) error {
 
 	_, err := r.db.Exec(`
 			INSERT INTO subscriptions (id, name, source_type, url, content, update_interval_ns, enabled,
-			                           ephemeral, incremental_alive_nodes, ephemeral_node_evict_delay_ns, created_at_ns, updated_at_ns, chain_proxy, chain_relay, default_routing_disabled, active_probe_disabled)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			                           ephemeral, incremental_alive_nodes, ephemeral_node_evict_delay_ns, created_at_ns, updated_at_ns, chain_proxy, chain_relay, default_routing_disabled, active_probe_disabled, traffic_quota_bytes)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT(id) DO UPDATE SET
 				name               = excluded.name,
 				source_type        = excluded.source_type,
@@ -325,10 +325,11 @@ func (r *StateRepo) UpsertSubscription(s model.Subscription) error {
 				chain_relay = excluded.chain_relay,
 				default_routing_disabled = excluded.default_routing_disabled,
 				active_probe_disabled = excluded.active_probe_disabled,
+				traffic_quota_bytes = excluded.traffic_quota_bytes,
 				ephemeral_node_evict_delay_ns = excluded.ephemeral_node_evict_delay_ns,
 				updated_at_ns      = excluded.updated_at_ns
 		`, s.ID, s.Name, s.SourceType, s.URL, s.Content, s.UpdateIntervalNs, s.Enabled,
-		s.Ephemeral, s.IncrementalAliveNodes, s.EphemeralNodeEvictDelayNs, s.CreatedAtNs, s.UpdatedAtNs, s.ChainProxy, s.ChainRelay, s.DefaultRoutingDisabled, s.ActiveProbeDisabled)
+		s.Ephemeral, s.IncrementalAliveNodes, s.EphemeralNodeEvictDelayNs, s.CreatedAtNs, s.UpdatedAtNs, s.ChainProxy, s.ChainRelay, s.DefaultRoutingDisabled, s.ActiveProbeDisabled, s.TrafficQuotaBytes)
 	return err
 }
 
@@ -348,10 +349,67 @@ func (r *StateRepo) DeleteSubscription(id string) error {
 	return nil
 }
 
+// ListSubscriptionTraffic returns persisted per-subscription traffic counters.
+func (r *StateRepo) ListSubscriptionTraffic() ([]model.SubscriptionTraffic, error) {
+	rows, err := r.db.Query(`SELECT subscription_id, upload_bytes, download_bytes, updated_at_ns FROM subscription_traffic`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var result []model.SubscriptionTraffic
+	for rows.Next() {
+		var t model.SubscriptionTraffic
+		if err := rows.Scan(&t.SubscriptionID, &t.UploadBytes, &t.DownloadBytes, &t.UpdatedAtNs); err != nil {
+			return nil, err
+		}
+		result = append(result, t)
+	}
+	return result, rows.Err()
+}
+
+// UpsertSubscriptionTraffic persists counters for several subscriptions in one transaction.
+func (r *StateRepo) UpsertSubscriptionTraffic(items []model.SubscriptionTraffic) error {
+	if len(items) == 0 {
+		return nil
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	tx, err := r.db.Begin()
+	if err != nil {
+		return err
+	}
+	stmt, err := tx.Prepare(`INSERT INTO subscription_traffic (subscription_id, upload_bytes, download_bytes, updated_at_ns)
+		VALUES (?, ?, ?, ?)
+		ON CONFLICT(subscription_id) DO UPDATE SET
+			upload_bytes = excluded.upload_bytes,
+			download_bytes = excluded.download_bytes,
+			updated_at_ns = excluded.updated_at_ns`)
+	if err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	defer stmt.Close()
+	for _, t := range items {
+		if _, err := stmt.Exec(t.SubscriptionID, t.UploadBytes, t.DownloadBytes, t.UpdatedAtNs); err != nil {
+			_ = tx.Rollback()
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// DeleteSubscriptionTraffic removes a subscription's traffic counters.
+func (r *StateRepo) DeleteSubscriptionTraffic(id string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	_, err := r.db.Exec("DELETE FROM subscription_traffic WHERE subscription_id = ?", id)
+	return err
+}
+
 // ListSubscriptions returns all subscriptions.
 func (r *StateRepo) ListSubscriptions() ([]model.Subscription, error) {
 	rows, err := r.db.Query(`SELECT id, name, source_type, url, content, update_interval_ns, enabled,
-		ephemeral, incremental_alive_nodes, ephemeral_node_evict_delay_ns, created_at_ns, updated_at_ns, chain_proxy, chain_relay, default_routing_disabled, active_probe_disabled FROM subscriptions`)
+		ephemeral, incremental_alive_nodes, ephemeral_node_evict_delay_ns, created_at_ns, updated_at_ns, chain_proxy, chain_relay, default_routing_disabled, active_probe_disabled, traffic_quota_bytes FROM subscriptions`)
 	if err != nil {
 		return nil, err
 	}
@@ -361,7 +419,7 @@ func (r *StateRepo) ListSubscriptions() ([]model.Subscription, error) {
 	for rows.Next() {
 		var s model.Subscription
 		if err := rows.Scan(&s.ID, &s.Name, &s.SourceType, &s.URL, &s.Content, &s.UpdateIntervalNs, &s.Enabled,
-			&s.Ephemeral, &s.IncrementalAliveNodes, &s.EphemeralNodeEvictDelayNs, &s.CreatedAtNs, &s.UpdatedAtNs, &s.ChainProxy, &s.ChainRelay, &s.DefaultRoutingDisabled, &s.ActiveProbeDisabled); err != nil {
+			&s.Ephemeral, &s.IncrementalAliveNodes, &s.EphemeralNodeEvictDelayNs, &s.CreatedAtNs, &s.UpdatedAtNs, &s.ChainProxy, &s.ChainRelay, &s.DefaultRoutingDisabled, &s.ActiveProbeDisabled, &s.TrafficQuotaBytes); err != nil {
 			return nil, err
 		}
 		if s.SourceType == "" {

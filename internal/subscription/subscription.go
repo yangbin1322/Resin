@@ -126,6 +126,7 @@ type Subscription struct {
 	enabled                bool
 	defaultRoutingDisabled bool
 	activeProbeDisabled    bool
+	trafficQuotaBytes      int64
 	ephemeral              bool
 	incrementalAliveNodes  bool
 	chainProxy             bool
@@ -333,6 +334,20 @@ func (s *Subscription) ActiveProbeDisabled() bool {
 func (s *Subscription) SetActiveProbeDisabled(v bool) {
 	s.mu.Lock()
 	s.activeProbeDisabled = v
+	s.mu.Unlock()
+}
+
+// TrafficQuotaBytes is the traffic budget for this subscription's nodes
+// (upload+download, probes included). 0 means unlimited.
+func (s *Subscription) TrafficQuotaBytes() int64 {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.trafficQuotaBytes
+}
+
+func (s *Subscription) SetTrafficQuotaBytes(v int64) {
+	s.mu.Lock()
+	s.trafficQuotaBytes = v
 	s.mu.Unlock()
 }
 

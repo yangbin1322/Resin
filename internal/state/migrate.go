@@ -31,7 +31,8 @@ const (
 	stateVersionSubscriptionChainProxy           = 10
 	stateVersionSubscriptionDefaultRouting       = 11
 	stateVersionSubscriptionActiveProbeDisabled  = 12
-	stateLatestVersion                           = stateVersionSubscriptionActiveProbeDisabled
+	stateVersionSubscriptionTrafficQuota         = 13
+	stateLatestVersion                           = stateVersionSubscriptionTrafficQuota
 	stateLegacyBaselineVersion                   = stateVersionAddFixedAccountHeader
 
 	stateBaseSchemaMigration = stateMigrationsPath + "/000001_state_base.up.sql"

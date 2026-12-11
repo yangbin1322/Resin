@@ -134,9 +134,20 @@ func exportNodeName(n service.NodeSummary, style string) string {
 //	sort            latency (default) | tag
 //	limit           max number of links (0 = all)
 //	name            full (default: "US | sub/tag | 123ms") | tag
-func HandleExportNodes(cp *service.ControlPlaneService) http.HandlerFunc {
+//	mode            nodes (default) | gateway (links pointing at Resin itself;
+//	                see handleGatewayExport)
+func HandleExportNodes(cp *service.ControlPlaneService, gw GatewayExportConfig) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
+		switch strings.ToLower(strings.TrimSpace(q.Get("mode"))) {
+		case "", "nodes":
+		case "gateway":
+			handleGatewayExport(w, r, cp, gw)
+			return
+		default:
+			writeInvalidArgument(w, "mode: must be nodes or gateway")
+			return
+		}
 		filters := service.NodeFilters{}
 
 		if name := strings.TrimSpace(q.Get("platform")); name != "" {
@@ -194,12 +205,8 @@ func HandleExportNodes(cp *service.ControlPlaneService) http.HandlerFunc {
 			}
 			limit = n
 		}
-		format := strings.ToLower(strings.TrimSpace(q.Get("format")))
-		if format == "" {
-			format = "base64"
-		}
-		if format != "base64" && format != "plain" && format != "json" {
-			writeInvalidArgument(w, "format: must be base64, plain or json")
+		format, ok := parseExportFormat(w, r)
+		if !ok {
 			return
 		}
 		sortBy := strings.ToLower(strings.TrimSpace(q.Get("sort")))
@@ -295,26 +302,41 @@ func HandleExportNodes(cp *service.ControlPlaneService) http.HandlerFunc {
 			})
 		}
 		resp.Total = len(resp.Items)
-
-		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("X-Resin-Export-Total", strconv.Itoa(resp.Total))
-		w.Header().Set("X-Resin-Export-Skipped", strconv.Itoa(resp.Skipped))
-		switch format {
-		case "json":
-			WriteJSON(w, http.StatusOK, resp)
-		default:
-			lines := make([]string, len(resp.Items))
-			for i, it := range resp.Items {
-				lines[i] = it.Link
-			}
-			body := strings.Join(lines, "\n")
-			if format == "base64" {
-				body = base64.StdEncoding.EncodeToString([]byte(body))
-			}
-			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-			w.Header().Set("Profile-Update-Interval", "1")
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write([]byte(body))
-		}
+		writeExport(w, format, resp)
 	}
+}
+
+func parseExportFormat(w http.ResponseWriter, r *http.Request) (string, bool) {
+	format := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("format")))
+	if format == "" {
+		format = "base64"
+	}
+	if format != "base64" && format != "plain" && format != "json" {
+		writeInvalidArgument(w, "format: must be base64, plain or json")
+		return "", false
+	}
+	return format, true
+}
+
+// writeExport renders links as a base64 subscription, plain lines or JSON.
+func writeExport(w http.ResponseWriter, format string, resp exportResponse) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Resin-Export-Total", strconv.Itoa(resp.Total))
+	w.Header().Set("X-Resin-Export-Skipped", strconv.Itoa(resp.Skipped))
+	if format == "json" {
+		WriteJSON(w, http.StatusOK, resp)
+		return
+	}
+	lines := make([]string, len(resp.Items))
+	for i, it := range resp.Items {
+		lines[i] = it.Link
+	}
+	body := strings.Join(lines, "\n")
+	if format == "base64" {
+		body = base64.StdEncoding.EncodeToString([]byte(body))
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Profile-Update-Interval", "1")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte(body))
 }

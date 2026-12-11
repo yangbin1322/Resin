@@ -11,6 +11,7 @@ import (
 
 	"github.com/Resinat/Resin/internal/netutil"
 	"github.com/Resinat/Resin/internal/node"
+	"github.com/Resinat/Resin/internal/traffic"
 	"github.com/sagernet/sing-box/adapter"
 )
 
@@ -56,12 +57,19 @@ type OutboundManager struct {
 	pool      OutboundPool
 	builder   OutboundBuilder
 	pickRelay func(node.Hash, string) (node.Hash, error)
-	lifecycle atomic.Uint64
-	drained   chan struct{}
+	// counterFor returns the traffic counter for a node (nil = no accounting).
+	counterFor func(node.Hash) *traffic.Counter
+	lifecycle  atomic.Uint64
+	drained    chan struct{}
 }
 
 func NewOutboundManager(pool OutboundPool, builder OutboundBuilder) *OutboundManager {
 	return &OutboundManager{pool: pool, builder: builder, drained: make(chan struct{})}
+}
+
+// SetTrafficCounter enables per-node byte accounting. Must run before outbounds are built.
+func (m *OutboundManager) SetTrafficCounter(fn func(node.Hash) *traffic.Counter) {
+	m.counterFor = fn
 }
 
 // SetRelayPicker must run before starting outbound/probe workers.
@@ -129,6 +137,9 @@ func (m *OutboundManager) EnsureNodeOutbound(hash node.Hash) {
 		return
 	}
 	n := &nodeOutbound{Outbound: native, version: version, networks: relayNetworks(entry.RawOptions, native), upstream: upstream}
+	if m.counterFor != nil {
+		n.counter = m.counterFor(hash)
+	}
 	if chain && native.Type() == "wireguard" {
 		n.checkRelay = func() error {
 			_, _, err := upstream.pick("udp")

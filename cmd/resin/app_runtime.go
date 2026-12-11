@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log"
 	"net"
@@ -25,6 +26,7 @@ import (
 	"github.com/Resinat/Resin/internal/routing"
 	"github.com/Resinat/Resin/internal/service"
 	"github.com/Resinat/Resin/internal/state"
+	"github.com/Resinat/Resin/internal/traffic"
 	"github.com/joho/godotenv"
 )
 
@@ -356,6 +358,11 @@ func (a *resinApp) startBackgroundServices() {
 	a.topoRuntime.ephemeralCleaner.Start()
 	log.Println("Ephemeral cleaner started (batch 2)")
 
+	if a.topoRuntime.trafficMeter != nil {
+		a.topoRuntime.trafficMeter.Start()
+		log.Println("Traffic meter started (batch 2)")
+	}
+
 	// --- Step 8 Batch 3: Subscription scheduler (force full refresh on start) ---
 	a.topoRuntime.scheduler.Start()
 	a.topoRuntime.scheduler.ForceRefreshAllAsync()
@@ -382,6 +389,20 @@ func (a *resinApp) buildNetworkServers(engine *state.StateEngine) error {
 		ProbeMgr:       a.topoRuntime.probeMgr,
 		GeoIP:          a.geoSvc,
 		MatcherRuntime: a.accountMatcher,
+		Traffic:        a.topoRuntime.trafficMeter,
+	}
+	if meter := a.topoRuntime.trafficMeter; meter != nil {
+		meter.SetOnQuotaExceeded(func(subID string, used, quota int64) {
+			msg := fmt.Sprintf("traffic quota exceeded (%s / %s); subscription disabled", traffic.FormatBytes(used), traffic.FormatBytes(quota))
+			if _, err := cpService.UpdateSubscription(subID, json.RawMessage(`{"enabled":false}`)); err != nil {
+				log.Printf("[traffic] disable subscription %s: %v", subID, err)
+				return
+			}
+			if sub := a.topoRuntime.subManager.Lookup(subID); sub != nil {
+				sub.SetLastError(msg)
+			}
+			log.Printf("[traffic] subscription %s: %s", subID, msg)
+		})
 	}
 
 	apiSrv := api.NewServerWithAddress(
@@ -569,6 +590,11 @@ func (a *resinApp) shutdown(ctx context.Context) {
 
 	a.topoRuntime.probeMgr.Stop()
 	log.Println("Probe manager stopped")
+
+	if a.topoRuntime.trafficMeter != nil {
+		a.topoRuntime.trafficMeter.Stop()
+		log.Println("Traffic meter stopped (usage flushed)")
+	}
 
 	a.geoSvc.Stop()
 	log.Println("GeoIP service stopped")

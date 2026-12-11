@@ -14,6 +14,7 @@ func TestSubscriptionDefaultRoutingMigrationAndPersistence(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, name := range []string{
+		"000013_subscription_traffic_quota.down.sql",
 		"000012_subscription_active_probe_disabled.down.sql",
 		"000011_subscription_default_routing.down.sql",
 	} {

@@ -625,6 +625,19 @@ Note: Once enabled, requests without authentication information are rejected ins
     "Unhealthy nodes in temporary subscriptions will be auto-removed after a delay. The subscription itself will not be deleted.",
   "默认不被平台路由": "Exclude from Platform Routing by Default",
   "禁用主动探测": "Disable Active Probing",
+  "流量上限 (GB)": "Traffic Quota (GB)",
+  "不限": "Unlimited",
+  "流量统计": "Traffic Usage",
+  "重置/校准": "Reset / Calibrate",
+  "已用 {{used}}（上行 {{up}} / 下行 {{down}}）": "Used {{used}} (up {{up}} / down {{down}})",
+  "上限 {{quota}}": "quota {{quota}}",
+  "流量上限必须是数字（GB），留空表示不限": "Traffic quota must be a number (GB); leave empty for unlimited",
+  "请输入数字（GB）": "Please enter a number (GB)",
+  "订阅 {{name}} 流量已设置为 {{used}}": "Traffic of subscription {{name}} set to {{used}}",
+  "将已用流量设置为多少 GB？留空或 0 表示清零（可填写服务商后台显示的已用量以校准）。":
+    "Set used traffic to how many GB? Empty or 0 resets it (enter the provider dashboard value to calibrate).",
+  "该订阅节点的总流量上限（上行+下行，含探测流量），1 GB = 1024³ 字节。达到上限后自动停用订阅并断开连接。留空或 0 表示不限。":
+    "Total traffic budget for this subscription's nodes (upload + download, probes included), 1 GB = 1024³ bytes. When reached, the subscription is disabled and its connections are cut. Empty or 0 means unlimited.",
   "关闭周期性主动探测（延迟/出口），适合按流量计费的代理。节点仅在首次加入（获取出口 IP）和熔断恢复时探测一次。":
     "Disable periodic active probes (latency/egress), for metered proxies. Nodes are probed only once when added (to learn the egress IP) and when recovering from circuit breaking.",
   "默认不被平台路由，只有平台明确在正则过滤规则匹配到此订阅的节点才接受路由。":

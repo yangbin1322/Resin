@@ -17,6 +17,7 @@ import (
 	"github.com/Resinat/Resin/internal/routing"
 	"github.com/Resinat/Resin/internal/state"
 	"github.com/Resinat/Resin/internal/topology"
+	"github.com/Resinat/Resin/internal/traffic"
 )
 
 // ServiceError wraps an error with a code for API response mapping.
@@ -61,6 +62,8 @@ type ControlPlaneService struct {
 	RuntimeCfg      *atomic.Pointer[config.RuntimeConfig]
 	EnvCfg          *config.EnvConfig
 	EndpointRuntime EndpointRuntime
+	// Traffic is the per-subscription traffic meter (nil = accounting off).
+	Traffic *traffic.Meter
 
 	configMu      sync.Mutex
 	configVersion int
@@ -106,6 +109,7 @@ var platformPatchAllowedFields = map[string]bool{
 var subscriptionPatchAllowedFields = map[string]bool{
 	"default_routing_disabled":   true,
 	"active_probe_disabled":      true,
+	"traffic_quota_bytes":        true,
 	"chain_proxy":                true,
 	"chain_relay":                true,
 	"name":                       true,
